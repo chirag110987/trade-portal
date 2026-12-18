@@ -3,15 +3,19 @@ name: CLA
 # Asks first-time contributors to sign CLA.md and records signatures in the
 # `cla-signatures` branch. Sets a commit status named "CLA" on the PR.
 #
+# Triggers: issue_comment (to sign) and workflow_run after CI finishes on a PR (to check).
+# pull_request_target is deliberately NOT used (GitHub blocks it on public repos by default).
+#
 # Security notes:
-# - pull_request_target runs with a write token, so this workflow NEVER checks out
-#   or runs code from the pull request. It only reads PR metadata via the API.
+# - Both triggers run with a write token in the context of main, so this workflow NEVER
+#   checks out or runs code from the pull request. It only reads PR metadata via the API.
 # - No ${{ }} expressions with untrusted input are used inside the script.
 # - The only third-party code is GitHub's own actions/github-script, pinned by SHA.
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
   issue_comment:
     types: [created]
 
@@ -26,7 +30,9 @@ concurrency:
 
 jobs:
   cla:
-    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request') ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -39,9 +45,19 @@ jobs:
             const { owner, repo } = context.repo;
             const allow = new Set([owner.toLowerCase(), 'dependabot[bot]', 'github-actions[bot]']);
 
-            const prNumber = context.eventName === 'issue_comment'
-              ? context.payload.issue.number
-              : context.payload.pull_request.number;
+            let prNumber;
+            if (context.eventName === 'issue_comment') {
+              prNumber = context.payload.issue.number;
+            } else {
+              // workflow_run: pull_requests[] is empty for forks, so find the open PR by
+              // head owner:branch and require its head commit to match the CI run.
+              const run = context.payload.workflow_run;
+              const open = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open',
+                head: `${run.head_repository.owner.login}:${run.head_branch}`, per_page: 100 });
+              const match = open.find(p => p.head.sha === run.head_sha);
+              if (!match) { core.info('No open PR for this CI run (outdated or closed).'); return; }
+              prNumber = match.number;
+            }
             const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
             if (pr.state !== 'open') return;
 
