@@ -1,0 +1,131 @@
+name: CLA
+
+# Asks first-time contributors to sign CLA.md and records signatures in the
+# `cla-signatures` branch. Sets a commit status named "CLA" on the PR.
+#
+# Security notes:
+# - pull_request_target runs with a write token, so this workflow NEVER checks out
+#   or runs code from the pull request. It only reads PR metadata via the API.
+# - No ${{ }} expressions with untrusted input are used inside the script.
+# - The only third-party code is GitHub's own actions/github-script, pinned by SHA.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write        # write signatures.json to the cla-signatures branch
+  pull-requests: write   # post/update the CLA comment
+  statuses: write        # set the "CLA" commit status
+
+concurrency:
+  group: cla-signatures  # serialise writes to the signatures file
+  cancel-in-progress: false
+
+jobs:
+  cla:
+    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const SIGN = 'I have read the CLA and I agree to its terms.';
+            const BRANCH = 'cla-signatures';
+            const FILE = 'signatures.json';
+            const MARK = '<!-- cla-check -->';
+            const { owner, repo } = context.repo;
+            const allow = new Set([owner.toLowerCase(), 'dependabot[bot]', 'github-actions[bot]']);
+
+            const prNumber = context.eventName === 'issue_comment'
+              ? context.payload.issue.number
+              : context.payload.pull_request.number;
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+            if (pr.state !== 'open') return;
+
+            // Everyone who authored a commit, plus the PR opener.
+            const commits = await github.paginate(github.rest.pulls.listCommits,
+              { owner, repo, pull_number: prNumber, per_page: 100 });
+            const authors = new Map();
+            const unlinked = new Set();
+            for (const c of commits) {
+              if (c.author && c.author.login) {
+                authors.set(c.author.login.toLowerCase(), { login: c.author.login, id: c.author.id });
+              } else {
+                unlinked.add(c.commit.author.name || 'unknown');
+              }
+            }
+            authors.set(pr.user.login.toLowerCase(), { login: pr.user.login, id: pr.user.id });
+
+            // Load existing signatures.
+            let sigs = [], fileSha, branchExists = true;
+            try {
+              const { data } = await github.rest.repos.getContent({ owner, repo, path: FILE, ref: BRANCH });
+              fileSha = data.sha;
+              sigs = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+            } catch (e) {
+              if (e.status !== 404) throw e;
+              try { await github.rest.git.getRef({ owner, repo, ref: `heads/${BRANCH}` }); }
+              catch (e2) { if (e2.status === 404) branchExists = false; else throw e2; }
+            }
+            const signed = new Set(sigs.map(s => s.id));
+
+            // Record a new signature from a matching comment by a PR author.
+            if (context.eventName === 'issue_comment') {
+              const c = context.payload.comment;
+              const who = c.user.login.toLowerCase();
+              if (c.body.trim() === SIGN && authors.has(who) && !signed.has(c.user.id)) {
+                sigs.push({ login: c.user.login, id: c.user.id, pull_request: prNumber,
+                            comment_id: c.id, signed_at: c.created_at });
+                signed.add(c.user.id);
+                const content = JSON.stringify(sigs, null, 2) + '\n';
+                const message = `CLA signed by @${c.user.login} in #${prNumber}`;
+                if (!branchExists) {
+                  // Orphan branch that only holds the signatures file.
+                  const { data: tree } = await github.rest.git.createTree({ owner, repo,
+                    tree: [{ path: FILE, mode: '100644', type: 'blob', content }] });
+                  const { data: commit } = await github.rest.git.createCommit({ owner, repo,
+                    message, tree: tree.sha, parents: [] });
+                  await github.rest.git.createRef({ owner, repo, ref: `refs/heads/${BRANCH}`, sha: commit.sha });
+                } else {
+                  await github.rest.repos.createOrUpdateFileContents({ owner, repo, path: FILE,
+                    branch: BRANCH, message, sha: fileSha,
+                    content: Buffer.from(content).toString('base64') });
+                }
+              }
+            }
+
+            const missing = [...authors.values()]
+              .filter(a => !allow.has(a.login.toLowerCase()) && !signed.has(a.id))
+              .map(a => a.login);
+            const ok = missing.length === 0 && unlinked.size === 0;
+
+            await github.rest.repos.createCommitStatus({ owner, repo, sha: pr.head.sha,
+              context: 'CLA', state: ok ? 'success' : 'failure',
+              description: ok ? 'All contributors have signed the CLA'
+                              : 'Contributor License Agreement not signed yet' });
+
+            // One bot comment per PR, updated in place.
+            const comments = await github.paginate(github.rest.issues.listComments,
+              { owner, repo, issue_number: prNumber, per_page: 100 });
+            const mine = comments.find(c => c.user.type === 'Bot' && c.body.includes(MARK));
+            const claUrl = `https://github.com/${owner}/${repo}/blob/${pr.base.ref}/CLA.md`;
+            let body;
+            if (ok) {
+              body = `${MARK}\n✅ All contributors have signed the [CLA](${claUrl}). Thank you!`;
+            } else {
+              body = `${MARK}\nThanks for your contribution! Before it can be merged, please read the ` +
+                `[Contributor License Agreement](${claUrl}) and sign it by posting this exact comment:\n\n` +
+                '```\n' + SIGN + '\n```\n';
+              if (missing.length) body += `\nStill to sign: ${missing.map(m => '@' + m).join(', ')}\n`;
+              if (unlinked.size) body += `\nSome commits use an email that is not linked to a GitHub ` +
+                `account (${[...unlinked].join(', ')}). Please add that email to your GitHub account ` +
+                `or amend the commits.\n`;
+            }
+            if (mine) {
+              if (mine.body !== body) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+            } else if (!ok) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body });
+            }

@@ -33,7 +33,7 @@ git config core.hooksPath scripts/git-hooks   # secret-blocking pre-commit hook 
 
 ## Licensing of contributions
 
-The project is licensed under AGPL-3.0. By submitting a pull request you agree your
-contribution is licensed under the same terms. For larger contributions the maintainer may
-ask you to sign a Contributor License Agreement, so the project can keep offering
-alternative licensing in the future.
+The project is licensed under AGPL-3.0. Before your first pull request can be merged, you sign
+the [Contributor License Agreement](CLA.md) by posting one comment on the pull request; a bot
+will tell you the exact text. You keep the copyright in your work. The CLA lets the maintainer
+also offer the project under other licenses in the future, which helps keep it sustainable.
