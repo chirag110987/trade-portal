@@ -1,0 +1,31 @@
+# --- Secrets: never commit these ---
+secrets/
+.env
+.env.*
+*.pem
+*.key
+
+# --- Local data (trade history, broker CSVs, backups) ---
+data/
+
+# --- Personal settings (copy config/portal.example.toml) ---
+config/portal.toml
+
+# --- Private notes / drafts ---
+private/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+
+# --- OS / editors ---
+.DS_Store
+.idea/
+.vscode/
+
+# Backup private key (passphrase-encrypted, but keep it out of Git anyway)
+deploy/backup/backup-key.age
+deploy/backup/age-recipient.txt

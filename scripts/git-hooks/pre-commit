@@ -1,0 +1,25 @@
+#!/bin/bash
+# Blocks any commit that could contain credentials or personal trade data.
+# Enabled with: git config core.hooksPath scripts/git-hooks
+set -euo pipefail
+export PATH="/opt/homebrew/bin:$PATH"
+
+fail() { echo "✗ COMMIT BLOCKED: $*" >&2; exit 1; }
+
+# 1. Forbidden paths: secrets, local data, keys, env files
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+while IFS= read -r f; do
+  [[ -z "$f" ]] && continue
+  case "$f" in
+    secrets/*|data/*|*.pem|*.key|*.p12|.env|.env.*|*ledger.db*|*.age)
+      fail "'$f' must never be committed (secrets or personal data)." ;;
+  esac
+done <<< "$staged"
+
+# 2. Content scan with gitleaks (open source, MIT). Fail closed if missing.
+command -v gitleaks >/dev/null 2>&1 || fail "gitleaks is not installed. Run: brew install gitleaks"
+gitleaks git --staged --redact --no-banner -v >/dev/null 2>&1 || {
+  gitleaks git --staged --redact --no-banner -v 2>&1 | tail -20 >&2
+  fail "gitleaks found something that looks like a secret (shown redacted above)."
+}
+echo "✓ pre-commit: no secrets found"

@@ -1,0 +1,31 @@
+# Trade Portal settings. Copy to config/portal.toml and edit:
+#   cp config/portal.example.toml config/portal.toml
+# This file holds NO secrets. Credentials go in secrets/ via scripts/set-secret.sh.
+
+[brokers]
+# Which brokers you use. Remove any you don't have.
+enabled = ["tiger", "longbridge", "zerodha"]
+
+[ghostfolio]
+# Must be localhost: the client refuses to send your token anywhere else.
+url = "http://127.0.0.1:3333"
+
+[accounts]
+# The exact names of the accounts you created in Ghostfolio (Accounts page).
+tiger = "Tiger"
+longbridge = "Longbridge"
+zerodha = "Zerodha"
+
+[tiger]
+# Your Tiger Brokers entity, shown on the developer page:
+#   TBSG Singapore · TBNZ New Zealand · TBAU Australia · TBHK Hong Kong · TBUS United States
+license = "TBSG"
+
+[zerodha]
+# Local port for the daily Kite login. Your Kite app's Redirect URL must be:
+#   http://127.0.0.1:<callback_port>/zerodha/callback
+callback_port = 8765
+
+[sync]
+# Earliest date to look for trades.
+since = "2015-01-01"

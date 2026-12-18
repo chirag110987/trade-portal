@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tradeportal"
+version = "0.1.0"
+description = "Self-hosted, read-only portfolio portal for Tiger Brokers, Longbridge and Zerodha"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx==0.29.0",
+    "tigeropen==3.9.5",
+    "longport==5.0.0",
+    "kiteconnect==5.2.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]
+
+[project.scripts]
+tradeportal = "tradeportal.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

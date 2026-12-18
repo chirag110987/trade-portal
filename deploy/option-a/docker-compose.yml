@@ -1,0 +1,88 @@
+# Ghostfolio, self-hosted and hardened.
+# Based on the official ghostfolio/docker/docker-compose.yml, with:
+#   - UI bound to 127.0.0.1 only (not reachable from your Wi-Fi / LAN)
+#   - Postgres + Redis on an internal network with no internet and no host ports
+#   - images pinned to exact versions AND digests (no silent "latest" updates)
+#   - read-only root filesystems where possible, all Linux capabilities dropped
+#   - secrets loaded from secrets/ghostfolio.env (owner-only, never in git)
+#
+# Run it with scripts/ghostfolio.sh (up | down | status | logs).
+name: ghostfolio
+
+services:
+  ghostfolio:
+    image: docker.io/ghostfolio/ghostfolio:3.106.0@sha256:0a1563c364c045fc4fc416a29c2e80c098fc6ab38364e7579f563b6aa680945b
+    container_name: ghostfolio
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 1m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file: [../../secrets/ghostfolio.env]
+    ports:
+      - "127.0.0.1:3333:3333" # localhost only
+    networks: [backend, egress]
+    mem_limit: 1g
+    pids_limit: 256
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:3333/api/v1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  postgres:
+    image: docker.io/library/postgres:15-alpine@sha256:2e7e6344f4d7374d441fadcf75f78025c797f3cc96938d7af60b733f10b43fe4
+    container_name: gf-postgres
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    env_file: [../../secrets/ghostfolio.env]
+    read_only: true
+    tmpfs: [/var/run/postgresql, /tmp]
+    networks: [backend] # no internet, no host port
+    mem_limit: 512m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -d "$${POSTGRES_DB}" -U "$${POSTGRES_USER}"']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - postgres:/var/lib/postgresql/data
+
+  redis:
+    image: docker.io/library/redis:8.6-alpine@sha256:5624857f9a20b7d187dcf8d14b2aa7a5e4bf853ffb8658ceb83b6dfa74d6ab22
+    container_name: gf-redis
+    restart: unless-stopped
+    user: "999:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file: [../../secrets/ghostfolio.env]
+    read_only: true
+    tmpfs: [/data]
+    networks: [backend] # no internet, no host port
+    mem_limit: 256m
+    pids_limit: 64
+    command:
+      - /bin/sh
+      - -c
+      # cache only: no snapshots to disk
+      - exec redis-server --requirepass "$${REDIS_PASSWORD:?REDIS_PASSWORD not set}" --save "" --appendonly no
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$${REDIS_PASSWORD}" redis-cli ping | grep PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+networks:
+  backend:
+    internal: true # containers on this network cannot reach the internet
+  egress: {} # Ghostfolio only: fetches market prices
+
+volumes:
+  postgres:
